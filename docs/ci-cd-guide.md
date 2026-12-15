@@ -393,6 +393,8 @@ kubectl rollout undo deployment/backend -n dev-내이름
 | 8 | PR 검사 중인 코드가 서비스에 뜰 위험 | 매니페스트가 `:latest` + `imagePullPolicy: Always` 인데 강의 방식은 PR 에서도 push | Jenkinsfile `Push image` 단계에 `when { branch 'main' }` 추가 |
 | 9 | 배포됐는데 Ingress 로 접속이 안 됨 | 강의 예제는 namespace 지정이 없어 `default` 에 배포됨 | `KubernetesEngineBuilder` 에 `namespace` 지정 |
 | 10 | main 빌드가 Deploy 단계에서 약 6분 후 실패, 파드가 계속 `Pending` | 크레딧 절약으로 노드를 0 대로 줄여둠 → 배포 검증(`verifyDeployments`) 시간 초과 | `kubectl get nodes` 확인 → 노드 가동 시간에 재빌드 (**인프라 가이드** 노드 가동 시간 참고) |
+| 11 | (Apple Silicon 맥) 빌드·푸시는 성공했는데 배포 후 backend 파드가 `CrashLoopBackOff` | M1~M4 맥에서 Jenkins 를 돌리면 이미지가 `arm64` 로 빌드됨. GKE 노드는 `amd64` 라 실행 불가 (`exec format error`)<br>확인: `docker image inspect 아이디/sungshin-find-backend:빌드번호 --format '{{.Architecture}}'` → `arm64`, `kubectl get nodes -L kubernetes.io/arch` → `amd64` | Jenkinsfile `docker.build` 에 `--platform linux/amd64` 추가 (반영됨). 맥에서는 변환 빌드라 Build 단계가 조금 느려짐. 예전 arm64 파드가 CPU 를 잡고 있으면 `kubectl delete rs 예전ReplicaSet -n dev-내이름` |
+| 12 | backend 는 계속 새로 배포되는데 frontend 만 옛날 버전으로 남음 | Deploy 단계가 backend 배포 검증(`verifyDeployments`)에 실패하면 그 자리에서 멈춰서 frontend 배포 줄이 실행되지 않음 (CPU 부족으로 backend 파드가 `Pending` 일 때 등)<br>확인: `kubectl get rs -n dev` 에서 frontend ReplicaSet 만 오래됨 | 배포 스텝을 `catchError` 로 감싸서 backend 검증이 실패해도 frontend 는 배포 (반영됨). 근본 원인인 `Insufficient cpu` 는 노드 증설 또는 개인 네임스페이스 파드 정리 |
 
 ### 빌드 단계별 자주 나는 에러
 | 실패 단계 | Console Output | 해결 |
@@ -401,7 +403,7 @@ kubectl rollout undo deployment/backend -n dev-내이름
 | Push image | `unauthorized` / `denied` | `dockerhub` credential 의 Username/토큰 확인, 토큰 권한이 Read & Write 인지 |
 | Deploy to GKE | `Credentials ... not found` | Jenkinsfile `CREDENTIALS_ID` 와 Jenkins Credentials 목록의 ID 일치 여부 |
 | Deploy to GKE | `Forbidden` | 서비스 계정에 내 네임스페이스 권한이 없음 → 수진님께 요청 |
-| Deploy to GKE | `timeout` | `kubectl get pods -n dev-내이름` → `Pending`(노드 꺼짐) / `ImagePullBackOff`(이미지 주소·Public 여부) / `CreateContainerConfigError`(7번 리소스 누락) |
+| Deploy to GKE | `timeout` | `kubectl get pods -n dev-내이름` → `Pending`(노드 꺼짐 또는 `kubectl describe pod` 에 `Insufficient cpu`) / `ImagePullBackOff`(이미지 주소·Public 여부) / `CreateContainerConfigError`(7번 리소스 누락) / `CrashLoopBackOff`(맥이면 11번 arm64) |
 
 ---
 

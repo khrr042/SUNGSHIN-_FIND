@@ -50,8 +50,12 @@ pipeline {
     stage("Build image") {
       steps {
         script {
-          backend  = docker.build("${DOCKERHUB_ID}/sungshin-find-backend:${env.BUILD_ID}",  "./backend")
-          frontend = docker.build("${DOCKERHUB_ID}/sungshin-find-frontend:${env.BUILD_ID}", "./frontend")
+          // GKE 노드가 amd64 라서 이미지도 linux/amd64 로 빌드
+          //  -> Apple Silicon(M1~M4) 맥의 개인 Jenkins 에서 그냥 빌드하면 arm64 이미지가 만들어지고
+          //     GKE 에서 파드가 exec format error 로 CrashLoopBackOff (docs/ci-cd-guide.md 10번 표 11번)
+          //  -> 중앙 Jenkins(GCP VM, amd64)는 원래 amd64 라 결과가 같음
+          backend  = docker.build("${DOCKERHUB_ID}/sungshin-find-backend:${env.BUILD_ID}",  "--platform linux/amd64 ./backend")
+          frontend = docker.build("${DOCKERHUB_ID}/sungshin-find-frontend:${env.BUILD_ID}", "--platform linux/amd64 ./frontend")
         }
       }
     }
@@ -77,11 +81,14 @@ pipeline {
 
     // 4) Docker Hub 에 push (강의자료 10주차 48p 그대로)
     //    'dockerhub' = Jenkins 에 등록한 DockerHub Credential 의 ID (강의자료 10주차 51~52p)
-    //    강의자료는 모든 브랜치에서 push 하지만, 우리 매니페스트는 :latest + imagePullPolicy: Always 라서
-    //    PR 빌드가 latest 를 덮어쓰면 머지 안 된 코드가 배포될 수 있음 -> main 에서만 push 하도록 when 추가
+    //    main 에서만 push (PR 빌드가 운영 이미지를 덮어쓰지 않도록)
+    //    + Jenkins 가 올린 태그 커밋([skip ci])으로 다시 돈 빌드면 건너뜀 -> 무한 반복 방지 (#27)
     stage("Push image") {
       when {
-        branch 'main'
+        allOf {
+          branch 'main'
+          not { changelog '.*\\[skip ci\\].*' }
+        }
       }
       steps {
         script {
@@ -95,27 +102,28 @@ pipeline {
       }
     }
 
-    // 5) GKE 배포 -- main 브랜치에서만 (강의자료 10주차 48p 그대로)
-    stage('Deploy to GKE') {
+    // 5) 매니페스트 이미지 태그 업데이트 -> GitHub main 에 커밋
+    //    실제 배포는 Argo CD 가 k8s 폴더 변경을 감지해서 자동으로 함 (#27)
+    stage("Update manifest") {
       when {
-        branch 'main'
+        allOf {
+          branch 'main'
+          not { changelog '.*\\[skip ci\\].*' }
+        }
       }
       steps {
-        // sed 로 매니페스트의 :latest 를 이번 빌드 번호로 교체 (강의자료 49p sed 설명 참고)
-        // Jenkins 작업 폴더의 파일만 바뀌고 GitHub 에는 커밋되지 않음
-        sh "sed -i 's/sungshin-find-backend:latest/sungshin-find-backend:${env.BUILD_ID}/g' k8s/backend/deployment.yml"
-        sh "sed -i 's/sungshin-find-frontend:latest/sungshin-find-frontend:${env.BUILD_ID}/g' k8s/frontend/deployment.yml"
-
-        // 강의자료와 동일한 KubernetesEngineBuilder (Google Kubernetes Engine 플러그인)
-        // 강의자료와 다른 점: namespace 추가 (위 environment 의 NAMESPACE 값)
-        //  -> 우리 서비스와 Ingress 가 dev 네임스페이스에 있음 (k8s/ingress/ingress.yml 주석)
-        //  -> 빼면 default 네임스페이스에 배포돼서 Ingress 와 연결이 안 됨
-        step([$class: 'KubernetesEngineBuilder', projectId: env.PROJECT_ID, clusterName: env.CLUSTER_NAME,
-              location: env.LOCATION, namespace: env.NAMESPACE, manifestPattern: 'k8s/backend/deployment.yml',
-              credentialsId: env.CREDENTIALS_ID, verifyDeployments: true])
-        step([$class: 'KubernetesEngineBuilder', projectId: env.PROJECT_ID, clusterName: env.CLUSTER_NAME,
-              location: env.LOCATION, namespace: env.NAMESPACE, manifestPattern: 'k8s/frontend/deployment.yml',
-              credentialsId: env.CREDENTIALS_ID, verifyDeployments: true])
+        withCredentials([usernamePassword(credentialsId: 'github-app',
+                                          usernameVariable: 'GH_APP', passwordVariable: 'GH_TOKEN')]) {
+          sh '''
+            sed -i -E "s#(sungshin-find-backend:)[^[:space:]\\"]+#\\1${BUILD_ID}#"  k8s/backend/deployment.yml
+            sed -i -E "s#(sungshin-find-frontend:)[^[:space:]\\"]+#\\1${BUILD_ID}#" k8s/frontend/deployment.yml
+            git config user.name  "sungshin-find-jenkins"
+            git config user.email "jenkins@users.noreply.github.com"
+            git add k8s/backend/deployment.yml k8s/frontend/deployment.yml
+            git commit -m "ci: 이미지 태그를 ${BUILD_ID}로 업데이트 [skip ci]"
+            git push "https://x-access-token:${GH_TOKEN}@github.com/sungshin-find/SUNGSHIN-_FIND.git" HEAD:main
+          '''
+        }
       }
     }
   }

@@ -43,6 +43,57 @@ spec:
                   name: backend-secret
                   key: SECRET_KEY
                   optional: true
+            - name: EMAIL_HOST
+              valueFrom:
+                secretKeyRef:
+                  name: backend-secret
+                  key: EMAIL_HOST
+                  optional: true
+            - name: EMAIL_PORT
+              valueFrom:
+                secretKeyRef:
+                  name: backend-secret
+                  key: EMAIL_PORT
+                  optional: true
+            - name: EMAIL_USE_TLS
+              valueFrom:
+                secretKeyRef:
+                  name: backend-secret
+                  key: EMAIL_USE_TLS
+                  optional: true
+            - name: EMAIL_HOST_USER
+              valueFrom:
+                secretKeyRef:
+                  name: backend-secret
+                  key: EMAIL_HOST_USER
+                  optional: true
+            - name: EMAIL_HOST_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: backend-secret
+                  key: EMAIL_HOST_PASSWORD
+                  optional: true
+            - name: DEFAULT_FROM_EMAIL
+              valueFrom:
+                secretKeyRef:
+                  name: backend-secret
+                  key: DEFAULT_FROM_EMAIL
+                  optional: true
+            # ---- 게시물 이미지 GCS 저장 (#20) ----
+            # gcs-secret 이 없으면 GS_BUCKET_NAME 이 비어 있어서 로컬 디스크 저장으로 동작 (배포는 안 깨짐)
+            - name: GS_BUCKET_NAME
+              valueFrom:
+                secretKeyRef:
+                  name: gcs-secret
+                  key: GS_BUCKET_NAME
+                  optional: true
+            # 서비스 계정 키 파일 경로 (아래 volumeMounts 로 Secret 을 파일로 꽂아둠)
+            - name: GOOGLE_APPLICATION_CREDENTIALS
+              value: /var/secrets/gcs/credentials.json
+          volumeMounts:
+            - name: gcs-key
+              mountPath: /var/secrets/gcs
+              readOnly: true
           resources:
             requests:
               cpu: "100m"
@@ -62,3 +113,12 @@ spec:
               port: 8000
             initialDelaySeconds: 15
             periodSeconds: 20
+      volumes:
+        # 서비스 계정 키(JSON)는 Git 에 올리지 않고 k8s Secret 으로만 관리 (#20)
+        - name: gcs-key
+          secret:
+            secretName: gcs-secret
+            optional: true
+            items:
+              - key: credentials.json
+                path: credentials.json

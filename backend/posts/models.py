@@ -2,6 +2,8 @@ from django.conf import settings
 from django.db import models
 
 from .choices import Category, Color, Location, PostStatus, PostType
+from .storage_paths import post_image_path
+from .validators import validate_image_extension, validate_image_size
 
 
 class Post(models.Model):
@@ -19,6 +21,14 @@ class Post(models.Model):
     # 매칭에는 쓰지 않는 자유 입력 필드
     location_detail = models.CharField('상세 장소', max_length=100, blank=True)
     description = models.TextField('상세 설명', blank=True)
+
+    # 물건 사진 (#20) - 선택 입력. 저장 위치는 settings.STORAGES (배포: GCS, 로컬: media/)
+    image = models.ImageField(
+        '사진',
+        upload_to=post_image_path,
+        blank=True,
+        validators=[validate_image_size, validate_image_extension],
+    )
 
     status = models.CharField(
         '상태', max_length=10, choices=PostStatus.choices, default=PostStatus.OPEN

@@ -1,0 +1,21 @@
+# Argo CD가 GitHub main 브랜치의 k8s 폴더를 지켜보다가 바뀌면 dev 네임스페이스에 자동 반영 (#27)
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: sungshin-find
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/sungshin-find/SUNGSHIN-_FIND.git
+    targetRevision: main
+    path: k8s
+    directory:
+      recurse: true        # k8s/backend, frontend, ingress, postgres 하위 폴더까지 전부
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: dev
+  syncPolicy:
+    automated:
+      prune: false         # 처음엔 삭제 동기화는 끔 (실수로 리소스 지워지는 것 방지)
+      selfHeal: true       # 누가 kubectl로 바꿔도 Git 상태로 되돌림

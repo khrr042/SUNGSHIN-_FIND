@@ -6,6 +6,10 @@ metadata:
   name: sungshin-find-ingress
   labels:
     app: sungshin-find
+  annotations:
+    # 이미지 업로드(#20): ingress-nginx 기본 요청 크기 제한이 1MB 라서 5MB 사진이 413 에러로 막힘
+    # -> 백엔드 제한(5MB) + 여유분으로 6MB 허용
+    nginx.ingress.kubernetes.io/proxy-body-size: "6m"
 spec:
   ingressClassName: nginx
   rules:

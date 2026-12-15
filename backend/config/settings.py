@@ -12,6 +12,7 @@ https://docs.djangoproject.com/en/6.1/ref/settings/
 import os
 from pathlib import Path
 from dotenv import load_dotenv
+from datetime import timedelta
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
@@ -43,9 +44,12 @@ INSTALLED_APPS = [
     'django.contrib.staticfiles',
     'rest_framework',
     'core',
+    'users',
     'posts',
     'notifications',
 ]
+
+AUTH_USER_MODEL = 'users.User'
 
 MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
@@ -114,9 +118,9 @@ AUTH_PASSWORD_VALIDATORS = [
 # Internationalization
 # https://docs.djangoproject.com/en/6.1/topics/i18n/
 
-LANGUAGE_CODE = 'en-us'
+LANGUAGE_CODE = 'ko-kr'
 
-TIME_ZONE = 'UTC'
+TIME_ZONE = 'Asia/Seoul'
 
 USE_I18N = True
 
@@ -129,11 +133,75 @@ USE_TZ = True
 STATIC_URL = 'static/'
 
 
+# Media files (게시물 이미지, #20)
+# - 로컬 개발: backend/media/ 폴더에 저장
+# - GKE 배포: GS_BUCKET_NAME 이 있으면 Google Cloud Storage 에 저장
+#   백엔드 Pod 가 여러 개(replicas: 2, HPA)라서 Pod 로컬 디스크에 저장하면
+#   업로드한 Pod 에만 파일이 있고, 다른 Pod 로 요청이 가면 이미지가 안 보이는 문제가 생김
+#   -> 모든 Pod 가 같은 버킷을 바라보도록 외부 저장소(GCS)를 사용
+
+MEDIA_URL = '/media/'
+MEDIA_ROOT = BASE_DIR / 'media'
+
+GS_BUCKET_NAME = os.environ.get('GS_BUCKET_NAME', '')
+
+if GS_BUCKET_NAME:
+    STORAGES = {
+        'default': {
+            'BACKEND': 'storages.backends.gcloud.GoogleCloudStorage',
+            'OPTIONS': {
+                'bucket_name': GS_BUCKET_NAME,
+                # 서비스 계정 키는 GOOGLE_APPLICATION_CREDENTIALS 환경변수(=k8s Secret 파일 경로)로 자동 인식
+                'querystring_auth': False,   # 공개 읽기 버킷: 서명 URL 대신 고정 URL 사용
+                'file_overwrite': False,     # 같은 이름이 올라와도 덮어쓰지 않음
+            },
+        },
+        'staticfiles': {'BACKEND': 'django.contrib.staticfiles.storage.StaticFilesStorage'},
+    }
+
+# 업로드 이미지 제한 (posts/validators.py 에서 사용)
+POST_IMAGE_MAX_SIZE = 5 * 1024 * 1024  # 5MB
+POST_IMAGE_EXTENSIONS = ['jpg', 'jpeg', 'png', 'webp']
+
+
 # Email
 # https://docs.djangoproject.com/en/6.1/topics/email/#topic-email-configuration
 
-MAILERS = {
-    'default': {
-        'BACKEND': 'django.core.mail.backends.console.EmailBackend',
-    },
+SMTP_HOST = os.environ.get('EMAIL_HOST', '')
+if SMTP_HOST:
+    MAILERS = {
+        'default': {
+            'BACKEND': 'django.core.mail.backends.smtp.EmailBackend',
+            'HOST': SMTP_HOST,
+            'PORT': int(os.environ.get('EMAIL_PORT', 587)),
+            'USE_TLS': os.environ.get('EMAIL_USE_TLS', 'True') == 'True',
+            'USER': os.environ.get('EMAIL_HOST_USER', ''),
+            'PASSWORD': os.environ.get('EMAIL_HOST_PASSWORD', ''),
+        }
+    }
+    DEFAULT_FROM_EMAIL = os.environ.get('DEFAULT_FROM_EMAIL', os.environ.get('EMAIL_HOST_USER', 'noreply@sungshin.ac.kr'))
+else:
+    # 로컬 개발 환경: SMTP 환경변수가 없으면 콘솔에 인증 코드 출력
+    MAILERS = {
+        'default': {
+            'BACKEND': 'django.core.mail.backends.console.EmailBackend',
+        }
+    }
+    DEFAULT_FROM_EMAIL = 'noreply@sungshin.ac.kr'
+
+REST_FRAMEWORK = {
+    'DEFAULT_AUTHENTICATION_CLASSES': (
+        'rest_framework_simplejwt.authentication.JWTAuthentication',
+        'rest_framework.authentication.SessionAuthentication',
+    ),
+}
+
+SIMPLE_JWT = {
+    'ACCESS_TOKEN_LIFETIME': timedelta(hours=1),
+    'REFRESH_TOKEN_LIFETIME': timedelta(days=7),
+    'ROTATE_REFRESH_TOKENS': False,
+    'BLACKLIST_AFTER_ROTATION': False,
+    'AUTH_HEADER_TYPES': ('Bearer',),
+    'USER_ID_FIELD': 'id',
+    'USER_ID_CLAIM': 'user_id',
 }
