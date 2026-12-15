@@ -102,29 +102,41 @@ pipeline {
       }
     }
 
-    // 5) 매니페스트 이미지 태그 업데이트 -> GitHub main 에 커밋
-    //    실제 배포는 Argo CD 가 k8s 폴더 변경을 감지해서 자동으로 함 (#27)
-    stage("Update manifest") {
+    
+    // 5) GKE 직접 배포 (#27 이전 방식)
+    stage('Deploy to GKE') {
       when {
-        allOf {
-          branch 'main'
-          not { changelog '.*\\[skip ci\\].*' }
-        }
+        branch 'main'
       }
       steps {
-        withCredentials([usernamePassword(credentialsId: 'github-app',
-                                          usernameVariable: 'GH_APP', passwordVariable: 'GH_TOKEN')]) {
-          sh '''
-            sed -i -E "s#(sungshin-find-backend:)[^[:space:]\\"]+#\\1${BUILD_ID}#"  k8s/backend/deployment.yml
-            sed -i -E "s#(sungshin-find-frontend:)[^[:space:]\\"]+#\\1${BUILD_ID}#" k8s/frontend/deployment.yml
-            git config user.name  "sungshin-find-jenkins"
-            git config user.email "jenkins@users.noreply.github.com"
-            git add k8s/backend/deployment.yml k8s/frontend/deployment.yml
-            git commit -m "ci: 이미지 태그를 ${BUILD_ID}로 업데이트 [skip ci]"
-            git push "https://x-access-token:${GH_TOKEN}@github.com/sungshin-find/SUNGSHIN-_FIND.git" HEAD:main
-          '''
+        // 이미지 태그를 이번 빌드 번호로 변경
+        // GitHub에는 커밋하지 않고 Jenkins 작업 공간에서만 수정
+        sh "sed -i 's#sungshin-find-backend:latest#sungshin-find-backend:${env.BUILD_ID}#g' k8s/backend/deployment.yml"
+
+        sh "sed -i 's#sungshin-find-frontend:latest#sungshin-find-frontend:${env.BUILD_ID}#g' k8s/frontend/deployment.yml"
+
+        // Backend 직접 배포
+        catchError(buildResult: 'FAILURE', stageResult: 'FAILURE') {
+          step([$class: 'KubernetesEngineBuilder',
+                projectId: env.PROJECT_ID,
+                clusterName: env.CLUSTER_NAME,
+                location: env.LOCATION,
+                namespace: env.NAMESPACE,
+                manifestPattern: 'k8s/backend/deployment.yml',
+                credentialsId: env.CREDENTIALS_ID,
+                verifyDeployments: true])
+        }
+
+        // Frontend 직접 배포
+        catchError(buildResult: 'FAILURE', stageResult: 'FAILURE') {
+          step([$class: 'KubernetesEngineBuilder',
+                projectId: env.PROJECT_ID,
+                clusterName: env.CLUSTER_NAME,
+                location: env.LOCATION,
+                namespace: env.NAMESPACE,
+                manifestPattern: 'k8s/frontend/deployment.yml',
+                credentialsId: env.CREDENTIALS_ID,
+                verifyDeployments: true])
         }
       }
     }
-  }
-}
